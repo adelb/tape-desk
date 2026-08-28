@@ -10,3 +10,7 @@
 .cxx/
 *.apk
 !releases/*.apk
+
+# local build/session noise
+*.log
+/shots/
