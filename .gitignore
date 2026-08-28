@@ -9,7 +9,7 @@
 .externalNativeBuild/
 .cxx/
 *.apk
-!releases/*.apk
+# releases/ stays local; publish APKs through GitHub releases, not git history
 
 # local build/session noise
 *.log

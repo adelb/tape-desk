@@ -40,6 +40,11 @@ class MarketRepository(
     private val locks = HashMap<String, Mutex>()
     private fun lockFor(key: String): Mutex = synchronized(locks) { locks.getOrPut(key) { Mutex() } }
 
+    /** Parsed bars per cache key, valid while the Room row's timestamp is unchanged — a poll must not re-parse 60 days of bars. */
+    private val memo = HashMap<String, Pair<Long, List<Bar>>>()
+    private fun memoGet(key: String, updatedAt: Long): List<Bar>? = synchronized(memo) { memo[key]?.takeIf { it.first == updatedAt }?.second }
+    private fun memoPut(key: String, updatedAt: Long, bars: List<Bar>) = synchronized(memo) { memo[key] = updatedAt to bars }
+
     /** Today's 1-minute bars including pre/post prints, plus the quote meta. Always a network read. */
     suspend fun today(symbol: String): Feed<Chart?> {
         val c = yahoo.chart(symbol, range = "1d", interval = "1m", includePrePost = true)
@@ -92,17 +97,20 @@ class MarketRepository(
     ): Feed<List<Bar>> = lockFor(key).withLock {
         val now = System.currentTimeMillis()
         val cached = cache.get(key)
+        fun parsed(row: CacheEntity): List<Bar> =
+            memoGet(key, row.updatedAt) ?: barsFromJson(row.json).also { memoPut(key, row.updatedAt, it) }
         if (!force && cached != null && now - cached.updatedAt <= maxAgeS * 1000L) {
-            val bars = barsFromJson(cached.json)
+            val bars = parsed(cached)
             if (bars.isNotEmpty()) return@withLock Feed(bars, FeedStatus.CACHED, cached.updatedAt / 1000L)
         }
         val fresh = fetch()
         if (!fresh.isNullOrEmpty()) {
             cache.put(CacheEntity(key, barsToJson(fresh).toString(), now))
+            memoPut(key, now, fresh)
             return@withLock Feed(fresh, FeedStatus.LIVE, now / 1000L)
         }
         if (cached != null) {
-            val bars = barsFromJson(cached.json)
+            val bars = parsed(cached)
             if (bars.isNotEmpty()) return@withLock Feed(bars, FeedStatus.STALE, cached.updatedAt / 1000L)
         }
         Feed(emptyList(), FeedStatus.FAILED, 0L)
