@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Status-bar glyph: three candles, white only (Android tints it). -->
+    <path android:fillColor="#FFFFFFFF" android:pathData="M5,9 h3 v7 h-3 z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M6,6 h1 v3 h-1 z M6,16 h1 v3 h-1 z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M10.5,5 h3 v9 h-3 z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M11.5,3 h1 v2 h-1 z M11.5,14 h1 v3 h-1 z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M16,7 h3 v6 h-3 z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17,4 h1 v3 h-1 z M17,13 h1 v4 h-1 z" />
+</vector>

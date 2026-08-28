@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- IBM Carbon g100 background -->
+    <color name="tape_bg">#FF161616</color>
+    <color name="tape_icon_bg">#FF161616</color>
+</resources>
