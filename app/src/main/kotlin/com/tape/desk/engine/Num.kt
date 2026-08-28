@@ -14,11 +14,20 @@ object Num {
     fun pct(x: Double, decimals: Int = 1): String =
         if (x.isNaN()) "—" else String.format(Locale.US, "%.${decimals}f%%", x)
 
-    fun signedPct(x: Double, decimals: Int = 1): String =
-        if (x.isNaN()) "—" else String.format(Locale.US, "%+.${decimals}f%%", x)
+    /** Signed with a real minus sign, the same glyph the screens use. */
+    private fun signed(x: Double, decimals: Int, suffix: String): String {
+        if (x.isNaN()) return "—"
+        val v = if (abs(x) < 0.5 * Math.pow(10.0, -decimals.toDouble())) 0.0 else x
+        return when {
+            v > 0 -> String.format(Locale.US, "+%.${decimals}f%s", v, suffix)
+            v < 0 -> String.format(Locale.US, "−%.${decimals}f%s", -v, suffix)
+            else -> String.format(Locale.US, "%.${decimals}f%s", 0.0, suffix)
+        }
+    }
 
-    fun r(x: Double): String =
-        if (x.isNaN()) "—" else String.format(Locale.US, "%+.2fR", x)
+    fun signedPct(x: Double, decimals: Int = 1): String = signed(x, decimals, "%")
+
+    fun r(x: Double): String = signed(x, 2, "R")
 
     fun ratio(x: Double): String =
         if (x.isNaN()) "—" else String.format(Locale.US, "%.1f×", x)

@@ -423,7 +423,7 @@ private fun SignalRow(s: SignalEntity) {
     val type = runCatching { SignalType.valueOf(s.type) }.getOrNull()
     val style = when (type) {
         SignalType.ENTRY -> TagStyle.GREEN
-        SignalType.EXIT -> if (s.text.contains("−")) TagStyle.RED else TagStyle.GREEN
+        SignalType.EXIT -> if (Regex("[−-]\\d").containsMatchIn(s.text.substringAfterLast('·'))) TagStyle.RED else TagStyle.GREEN
         SignalType.ARMED, SignalType.UPDATED -> TagStyle.BLUE
         SignalType.STOP_MOVED, SignalType.PARTIAL -> TagStyle.TEAL
         SignalType.MISSED, SignalType.INVALIDATED, SignalType.EXPIRED -> TagStyle.WARM
