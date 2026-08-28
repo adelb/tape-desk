@@ -205,7 +205,11 @@ class DeskRepository(
         var completed5m: List<Bar>
         var forming: Bar?
         if (regular1m.isNotEmpty()) {
-            val agg = Bars.aggregate(regular1m, Bars.FIVE_MIN)
+            // Yahoo revises the in-progress minute for its first seconds (its "open"
+            // can move by half a percent), so the forming 5-minute bar is built from
+            // completed minutes only. Fills read at most one minute late, never twice.
+            val settled = regular1m.filter { it.ts + Bars.ONE_MIN <= now }
+            val agg = Bars.aggregate(settled, Bars.FIVE_MIN)
             val split = Bars.splitForming(agg, Bars.FIVE_MIN, now)
             completed5m = split.first; forming = split.second
         } else if (histToday != null) {
@@ -259,13 +263,26 @@ class DeskRepository(
         )
     }
 
+    /**
+     * Mirrors the recomputed timeline into the signal log. A signal is keyed
+     * by type, setup and bar — not price — so a revised print updates the row
+     * silently; a signal the corrected data no longer produces is removed;
+     * only a genuinely new signal is posted.
+     */
     private suspend fun persistSignals(symbol: String, date: LocalDate, tl: Timeline, now: Long) {
-        if (tl.signals.isEmpty()) return
-        val known = signals.keysForSymbolDay(symbol, date.toString()).toHashSet()
-        val fresh = tl.signals.filter { it.key !in known }
+        val dayKey = date.toString()
+        val existing = signals.forSymbolDay(symbol, dayKey).associateBy { it.key }
+        val current = tl.signals.associateBy { "$symbol:$dayKey:${it.key}" }
+        val gone = existing.keys.filter { it !in current }
+        if (gone.isNotEmpty()) signals.deleteKeys(gone)
+        for ((key, s) in current) {
+            val row = existing[key] ?: continue
+            if (row.price != s.price || row.text != s.text) signals.revise(key, s.price, s.text)
+        }
+        val fresh = current.filter { it.key !in existing }
         if (fresh.isEmpty()) return
         val prefs = settings.prefs.value
-        val rows = fresh.map { s ->
+        val rows = fresh.map { (key, s) ->
             val recent = now - s.ts <= FRESH_SIGNAL_S
             val wanted = when (s.type) {
                 SignalType.ARMED, SignalType.UPDATED -> prefs.notifyArmed
@@ -274,16 +291,18 @@ class DeskRepository(
                 SignalType.STOP_MOVED -> prefs.notifyStopMoves
                 SignalType.EXPIRED, SignalType.INVALIDATED -> false
             }
-            SignalEntity(
-                key = "$symbol:${date}:${s.key}", symbol = symbol, date = date.toString(),
-                type = s.type.name, kind = s.kind.name, ts = s.ts, price = s.price, text = s.text,
-                exitReason = s.exitReason?.name, notified = !(recent && wanted), createdAt = System.currentTimeMillis()
-            ) to (recent && wanted)
+            Triple(
+                SignalEntity(
+                    key = key, symbol = symbol, date = dayKey,
+                    type = s.type.name, kind = s.kind.name, ts = s.ts, price = s.price, text = s.text,
+                    exitReason = s.exitReason?.name, notified = !(recent && wanted), createdAt = System.currentTimeMillis()
+                ), s, recent && wanted
+            )
         }
         val inserted = signals.insertAll(rows.map { it.first })
-        rows.forEachIndexed { i, (row, wanted) ->
+        rows.forEachIndexed { i, (row, s, wanted) ->
             if (wanted && inserted.getOrNull(i) != -1L) {
-                notify(symbol, fresh[i])
+                notify(symbol, s)
                 signals.markNotified(row.key)
             }
         }

@@ -299,6 +299,15 @@ class TradeMachineTest {
     }
 
     @Test
+    fun signalKeyIgnoresRevisedPrices() {
+        val a = Signal(SignalType.ENTRY, SetupKind.RED_TO_GREEN, Fixtures.ts(d, 10), 228.08, "first read")
+        val b = a.copy(price = 227.99, text = "settled read")
+        assertEquals(a.key, b.key)
+        assertTrue(a.key != a.copy(type = SignalType.MISSED).key)
+        assertTrue(a.key != a.copy(ts = Fixtures.ts(d, 15)).key)
+    }
+
+    @Test
     fun marketContextVotes() {
         val on = MarketContextEngine.read(
             IndexRead("SPY", 101.0, 100.0, 100.5, 0), IndexRead("QQQ", 101.0, 100.0, 100.5, 0), IndexRead("^VIX", 14.0, 15.0, null, 0)

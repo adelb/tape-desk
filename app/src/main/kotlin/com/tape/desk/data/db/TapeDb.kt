@@ -117,6 +117,12 @@ interface SignalDao {
     @Query("UPDATE signals SET notified = 1 WHERE `key` = :key")
     suspend fun markNotified(key: String)
 
+    @Query("UPDATE signals SET price = :price, text = :text WHERE `key` = :key")
+    suspend fun revise(key: String, price: Double, text: String)
+
+    @Query("DELETE FROM signals WHERE `key` IN (:keys)")
+    suspend fun deleteKeys(keys: List<String>)
+
     @Query("DELETE FROM signals WHERE createdAt < :olderThan")
     suspend fun purgeOlderThan(olderThan: Long)
 

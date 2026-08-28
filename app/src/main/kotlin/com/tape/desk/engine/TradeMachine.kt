@@ -32,8 +32,8 @@ data class Signal(
     val text: String,
     val exitReason: ExitReason? = null
 ) {
-    /** Stable identity so a re-run never posts the same signal twice. */
-    val key: String get() = "${type.name}:${kind.name}:$ts:${Num.price(price)}"
+    /** Stable identity — type, setup and bar — so a revised print updates a signal instead of duplicating it. */
+    val key: String get() = "${type.name}:${kind.name}:$ts"
 }
 
 /** A trade the engine took, with the full management trail. */
