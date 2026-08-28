@@ -38,6 +38,41 @@ N trades a day · done at −2R.
 **Market context:** SPY and QQQ vs their VWAP, VIX vs yesterday — a
 three-vote regime read shown on the desk.
 
+## Live analysis
+
+Every poll, after the market context is known, `engine/Analysis.kt` reads each
+name the way a desk analyst would say it out loud — from the same frame the
+setups read, so the analysis and the signals can never disagree:
+
+| Lens | What is measured | Votes |
+|---|---|---|
+| Day | print vs yesterday's close; how the gap is holding | green / red |
+| Trend | 9 EMA vs 20 EMA (5-minute), print vs the 9 | 9 over / under 20 |
+| Location | print vs VWAP, in % and σ | above / under |
+| Range | position in the day's range, forming bar included | ≥ 70% / ≤ 30% |
+| Volume | RVOL vs the same minute of prior sessions; share of a normal day | ≥ / < the RVOL gate |
+| Momentum | RSI(14); minutes since the last new high | fresh high / RSI > 75 or < 45 |
+| Room | range used vs daily ATR; distance from VWAP in ATRs | > 1× or > 3 ATR against |
+| Market | the SPY / QQQ / VIX regime | risk on / off |
+| Clock | entry window, lunch pause, session closed | after cut-off against |
+| Desk | open trade, stand-aside rails, entries used | rails against |
+
+Facts vote for or against a long; a missing series is a note, never a vote.
+The tally is shown next to the bias (**constructive** at +3, **defensive** at
+−3, neutral between) so the arithmetic is never hidden. The read also lists
+the three measured levels overhead and underfoot (yesterday's, pre-market,
+opening range, session, VWAP bands, EMAs, plan and trade levels), the setup
+whose level sits nearest the print with the engine's own status text — and
+the replay's hit rate for it when a replay has run — what would flip the
+read (the stop, the plan's stop, or a 5-minute close across VWAP), and the
+headline picture for the last 24 hours.
+
+Before the open the read is built from pre-market prints alone: the
+indicated gap, position in the pre-market range, yesterday's levels, and
+pre-market volume as a share of a normal day. After the close the finished
+session is read as such. Every read is stamped with the print and the bar it
+came from; the Desk groups every name by bias, strongest tally first.
+
 ## How decisions are made (integrity)
 
 - Plans arm on **completed 5-minute bars**; fills are evaluated **inside
@@ -84,7 +119,7 @@ targetSdk 34 (35 caps dataSync foreground services at six hours a day).
 ## Layout
 
 ```
-engine/    pure Kotlin: Bar, Sessions, Indicators, Frame, Setups, TradeMachine, Risk, Backtester, Context
+engine/    pure Kotlin: Bar, Sessions, Indicators, Frame, Setups, TradeMachine, Risk, Backtester, Context, Analysis
 data/      YahooClient, Room (watch, cache, signals, journal), repositories, DeskRepository (the live runner)
 service/   DeskService (foreground poller), Notifier
 ui/        Carbon theme, components (SessionChart), Desk / Symbol / Scan / Journal / Setup screens

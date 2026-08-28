@@ -43,6 +43,7 @@ import com.tape.desk.data.repo.FeedStatus
 import com.tape.desk.data.repo.Prefs
 import com.tape.desk.data.repo.SymbolRead
 import com.tape.desk.data.repo.WatchRepository
+import com.tape.desk.engine.Bias
 import com.tape.desk.engine.DeskConfig
 import com.tape.desk.engine.MarketContext
 import com.tape.desk.engine.Phase
@@ -65,6 +66,8 @@ import com.tape.desk.ui.components.Tag
 import com.tape.desk.ui.components.TagStyle
 import com.tape.desk.ui.components.Tile
 import com.tape.desk.ui.components.ToggleRow
+import com.tape.desk.ui.components.biasStyle
+import com.tape.desk.ui.components.biasTone
 import com.tape.desk.ui.theme.Carbon
 import com.tape.desk.ui.theme.Space
 import com.tape.desk.ui.theme.TapeType
@@ -190,6 +193,10 @@ fun DeskScreen(onOpen: (String) -> Unit, vm: DeskViewModel = viewModel()) {
         item { ContextStrip(state.context, phase) }
         item { Spacer(Modifier.height(Space.sm)) }
         item { RailsStrip(state, config) }
+        if (state.reads.any { it.analysis != null }) {
+            item { Spacer(Modifier.height(Space.sm)) }
+            item { TapeStrip(state.reads) }
+        }
         if (state.rails.standAside) {
             item {
                 Box(Modifier.padding(horizontal = Space.lg, vertical = Space.sm)) {
@@ -347,6 +354,35 @@ private fun RailsStrip(state: DeskState, config: DeskConfig) {
     }
 }
 
+/**
+ * The desk's read of the whole tape: every analysed name grouped by bias,
+ * strongest tally first, so the eye lands on the names worth opening.
+ */
+@Composable
+private fun TapeStrip(reads: List<SymbolRead>) {
+    val analysed = reads.mapNotNull { r -> r.analysis?.let { r.symbol to it } }
+    Tile(Modifier.padding(horizontal = Space.lg), padding = Space.md) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Tape", style = TapeType.labelStrong, color = Carbon.textHelper, modifier = Modifier.weight(1f))
+            Text("${analysed.size} of ${reads.size} names read", style = TapeType.code01, color = Carbon.textHelper)
+        }
+        Spacer(Modifier.height(Space.sm))
+        listOf(Bias.CONSTRUCTIVE, Bias.NEUTRAL, Bias.DEFENSIVE, Bias.NO_READ).forEach { b ->
+            val group = analysed.filter { it.second.bias == b }.sortedByDescending { it.second.score }
+            if (group.isEmpty()) return@forEach
+            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(104.dp)) { Tag(b.label, biasStyle(b)) }
+                Text(
+                    group.joinToString("   ") { (sym, a) -> "$sym ${a.forVotes}–${a.againstVotes}" },
+                    style = TapeType.code01, color = Carbon.textSecondary, modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        Spacer(Modifier.height(Space.xs))
+        Text("for–against tally of measured facts · constructive at +3, defensive at −3", style = TapeType.helper01, color = Carbon.textHelper)
+    }
+}
+
 /** One line per name: price and change on top, the desk's read of it underneath. */
 @Composable
 private fun WatchRow(w: WatchEntity, read: SymbolRead?, now: Long, onOpen: () -> Unit) {
@@ -371,10 +407,16 @@ private fun WatchRow(w: WatchEntity, read: SymbolRead?, now: Long, onOpen: () ->
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val lv = read?.levels
+            val a = read?.analysis
             val parts = ArrayList<String>()
             lv?.vsVwapPct?.let { parts.add("VWAP ${Fmt.signedPct(it)}") }
             lv?.relVolume?.let { parts.add("RVOL ${Fmt.ratio(it)}") }
-            lv?.rangePosPct?.let { parts.add("range ${Fmt.pct(it, 0)}") }
+            // The bias tally takes the range's place once there is a read.
+            if (a == null) lv?.rangePosPct?.let { parts.add("range ${Fmt.pct(it, 0)}") }
+            if (a != null) {
+                Text("${a.bias.label} ${a.forVotes}–${a.againstVotes}", style = TapeType.code01, color = biasTone(a.bias), maxLines = 1)
+                if (parts.isNotEmpty()) Text(" · ", style = TapeType.code01, color = Carbon.textHelper)
+            }
             Text(parts.joinToString(" · ").ifEmpty { " " }, style = TapeType.code01, color = Carbon.textHelper, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             val stale = read == null || read.feed == FeedStatus.FAILED || (read.priceTs != null && now - read.priceTs > 180)
             StatusDot(if (read == null) Carbon.layer03 else if (stale) Carbon.warning else Carbon.success)

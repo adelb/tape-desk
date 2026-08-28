@@ -2,6 +2,8 @@ package com.tape.desk.data.repo
 
 import com.tape.desk.data.db.SignalDao
 import com.tape.desk.data.db.SignalEntity
+import com.tape.desk.engine.Analysis
+import com.tape.desk.engine.Analyst
 import com.tape.desk.engine.Backtester
 import com.tape.desk.engine.Bar
 import com.tape.desk.engine.Bars
@@ -52,7 +54,9 @@ data class SymbolRead(
     val fetchedAt: Long,
     val historyStatus: FeedStatus,
     val historySessions: Int,
-    val error: String?
+    val error: String?,
+    /** The live read of this name, taken after the market context was known. */
+    val analysis: Analysis? = null
 ) {
     val dayPct: Double? get() {
         val p = price ?: return null
@@ -138,12 +142,14 @@ class DeskRepository(
             }
             val context = runCatching { readContext() }.getOrNull()
             val rails = journal.railsForToday(config)
+            val readAt = Sessions.nowTs()
+            val analysed = reads.map { it.copy(analysis = analyse(it, context, rails, readAt)) }
             val date = reads.firstNotNullOfOrNull { it.sessionDate } ?: Sessions.lastWeekday(Sessions.todayNy())
             val rateLimited = now - market.lastRateLimitTs < 120L
             val next = DeskState(
                 date = date,
                 phase = Sessions.phase(Sessions.nowTs()),
-                reads = reads,
+                reads = analysed,
                 context = context,
                 rails = rails,
                 lastPollTs = Sessions.nowTs(),
@@ -159,12 +165,18 @@ class DeskRepository(
     /** Re-reads one name and swaps it into the desk state (adds it when it is new). */
     suspend fun refreshOne(symbol: String, name: String = ""): SymbolRead {
         val config = settings.config.value
-        val read = readSymbol(symbol, name.ifBlank { _state.value.reads.firstOrNull { it.symbol == symbol }?.name ?: "" }, config, Sessions.nowTs())
+        val before = _state.value
+        val read = readSymbol(symbol, name.ifBlank { before.reads.firstOrNull { it.symbol == symbol }?.name ?: "" }, config, Sessions.nowTs())
+            .let { it.copy(analysis = analyse(it, before.context, before.rails, Sessions.nowTs())) }
         val cur = _state.value
         val reads = if (cur.reads.any { it.symbol == symbol }) cur.reads.map { if (it.symbol == symbol) read else it } else cur.reads + read
         _state.value = cur.copy(reads = reads, date = read.sessionDate ?: cur.date, phase = Sessions.phase(Sessions.nowTs()))
         return read
     }
+
+    /** The live read of one name from everything the poll measured. Never throws; a failure reads as "no read". */
+    private fun analyse(r: SymbolRead, context: MarketContext?, rails: Risk.Rails, now: Long): Analysis? =
+        runCatching { Analyst.read(r.frame, r.timeline, r.forming, r.price, r.priceTs, context, rails, now) }.getOrNull()
 
     /** One symbol, fully read. Never throws; failures are reported in the read. */
     suspend fun readSymbol(symbol: String, name: String, config: DeskConfig, now: Long): SymbolRead {

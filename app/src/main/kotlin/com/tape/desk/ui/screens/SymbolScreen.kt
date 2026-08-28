@@ -54,6 +54,7 @@ import com.tape.desk.engine.SetupStatus
 import com.tape.desk.engine.Setups
 import com.tape.desk.engine.SignalType
 import com.tape.desk.engine.Trade
+import com.tape.desk.ui.components.AnalysisBlock
 import com.tape.desk.ui.components.ChartLevel
 import com.tape.desk.ui.components.GhostButton
 import com.tape.desk.ui.components.InlineNotice
@@ -178,6 +179,17 @@ fun SymbolScreen(symbol: String, onBack: () -> Unit, vm: SymbolViewModel = viewM
         val err = read?.error
         if (err != null) {
             item { Box(Modifier.padding(horizontal = Space.lg, vertical = Space.sm)) { InlineNotice(if (read?.hasData == true) NoticeKind.WARNING else NoticeKind.ERROR, err) } }
+        }
+        val analysis = read?.analysis
+        item { SectionLabel("Analysis", trailing = analysis?.let { "print ${Fmt.timeNySeconds(it.priceTs)} ET" }) }
+        item {
+            AnalysisBlock(
+                a = analysis,
+                evidence = analysis?.nearest?.let { n -> bt?.data?.perSetup?.get(n.kind) },
+                headlines = news?.data,
+                now = now,
+                modifier = Modifier.padding(horizontal = Space.lg)
+            )
         }
         if (open != null) {
             item { SectionLabel("Open trade") }

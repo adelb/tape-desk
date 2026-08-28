@@ -1,5 +1,7 @@
 package com.tape.desk.engine
 
+import java.time.Instant
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
 
@@ -34,4 +36,16 @@ object Num {
 
     fun money(x: Double): String =
         if (x.isNaN()) "—" else String.format(Locale.US, "$%,.0f", x)
+
+    fun volume(v: Long): String = when {
+        v >= 1_000_000_000L -> String.format(Locale.US, "%.2fB", v / 1e9)
+        v >= 1_000_000L -> String.format(Locale.US, "%.1fM", v / 1e6)
+        v >= 1_000L -> String.format(Locale.US, "%.0fK", v / 1e3)
+        else -> v.toString()
+    }
+
+    private val clock: DateTimeFormatter = DateTimeFormatter.ofPattern("H:mm", Locale.US)
+
+    /** New York wall-clock time of an instant, the way the screens print it ("9:47"). */
+    fun time(ts: Long): String = Instant.ofEpochSecond(ts).atZone(Sessions.NY).format(clock)
 }
