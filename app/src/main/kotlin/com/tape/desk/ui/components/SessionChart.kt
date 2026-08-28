@@ -126,20 +126,33 @@ private fun DrawScope.drawSession(
         return
     }
 
-    // Price scale from everything drawn.
+    // Price scale: the session's bars and the trade lines set it. Reference
+    // levels join only when they sit near the action; a level far away (a
+    // 25% gap's previous close) pins to the chart edge instead of squashing
+    // today's candles into a sliver.
     var lo = bars.minOf { it.low }
     var hi = bars.maxOf { it.high }
     fun include(v: Double?) { if (v != null && !v.isNaN() && v > 0) { lo = min(lo, v); hi = max(hi, v) } }
-    frame.daily.prevClose?.let(::include)
-    frame.preHigh?.let(::include); frame.preLow?.let(::include)
     plan?.let { include(it.stop); include(it.target); include(it.trigger) }
     trade?.let { include(it.stop); include(it.target); include(it.entry) }
-    extraLevels.forEach { include(it.price) }
     include(lastPrice)
+    val reach = max(hi - lo, (hi + lo) / 2.0 * 0.02) * 1.5
+    val nearLo = lo - reach; val nearHi = hi + reach
+    fun near(v: Double?): Boolean = v != null && !v.isNaN() && v > 0 && v >= nearLo && v <= nearHi
+    listOfNotNull(frame.daily.prevClose, frame.preHigh, frame.preLow).filter(::near).forEach(::include)
+    extraLevels.map { it.price }.filter(::near).forEach(::include)
     val pad = (hi - lo) * 0.06
     lo -= pad; hi += pad
     if (hi <= lo) { hi = lo + 1.0 }
     fun y(p: Double): Float = (top + priceH - ((p - lo) / (hi - lo) * priceH)).toFloat()
+    /** Where to draw a reference line: its own price, or the edge it lies beyond — stacked so pinned labels never overlap. */
+    var pinnedTop = 0
+    var pinnedBottom = 0
+    fun yPinned(p: Double): Pair<Float, String> = when {
+        p > hi -> { pinnedTop++; top + textPx * 1.3f * pinnedTop to " ▲" }
+        p < lo -> { pinnedBottom++; top + priceH - 2f - textPx * 1.3f * (pinnedBottom - 1) to " ▼" }
+        else -> y(p) to ""
+    }
     fun xOf(bar: Bar): Float = (Sessions.minutesSinceOpen(bar.ts).coerceIn(0, SESSION_MINUTES) / 5f) * slotW
 
     // Price grid and labels.
@@ -161,10 +174,10 @@ private fun DrawScope.drawSession(
         drawLevel(y(frame.orLow), plotW, "OR low", Carbon.textHelper, true, paint, textPx)
     }
 
-    // Yesterday's close and pre-market range.
-    frame.daily.prevClose?.let { drawLevel(y(it), plotW, "Prev close", Carbon.levelPrev, true, paint, textPx) }
-    frame.preHigh?.let { drawLevel(y(it), plotW, "PM high", Carbon.levelPre, true, paint, textPx) }
-    extraLevels.forEach { drawLevel(y(it.price), plotW, it.label, it.color, it.dashed, paint, textPx) }
+    // Yesterday's close and pre-market range — pinned to an edge when far away.
+    frame.daily.prevClose?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "Prev close ${Fmt.price(it)}$mark", Carbon.levelPrev, true, paint, textPx) }
+    frame.preHigh?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "PM high ${Fmt.price(it)}$mark", Carbon.levelPre, true, paint, textPx) }
+    extraLevels.forEach { val (yy, mark) = yPinned(it.price); drawLevel(yy, plotW, "${it.label} ${Fmt.price(it.price)}$mark", it.color, it.dashed, paint, textPx) }
 
     // VWAP band and line (on the same 5-minute bars the engine reads).
     val n = frame.n

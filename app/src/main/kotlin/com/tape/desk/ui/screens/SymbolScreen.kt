@@ -408,7 +408,7 @@ private fun LevelsBlock(lv: Levels?, preVolume: Long?) {
         KeyRow("Open", Fmt.price(lv.open))
         KeyRow("Opening range (${lv.orMinutes}m)", if (lv.orHigh != null) "${Fmt.price(lv.orLow)} – ${Fmt.price(lv.orHigh)}" else "forming")
         KeyRow("Session high / low", "${Fmt.price(lv.hod)} / ${Fmt.price(lv.lod)}", note = lv.rangePosPct?.let { "price at ${Fmt.pct(it, 0)} of the range" })
-        KeyRow("VWAP", Fmt.price(lv.vwap), tone = when { lv.vsVwapPct == null -> Carbon.textPrimary; lv.vsVwapPct!! >= 0 -> Carbon.success; else -> Carbon.error }, note = lv.vsVwapPct?.let { "price ${Fmt.signedPct(it)} vs VWAP · σ ${Fmt.price(lv.vwapSigma)}" })
+        KeyRow("VWAP", Fmt.price(lv.vwap), tone = when { lv.vsVwapPct == null -> Carbon.textPrimary; lv.vsVwapPct!! >= 0 -> Carbon.success; else -> Carbon.error }, note = lv.vsVwapPct?.let { "price ${Fmt.signedPct(it)} vs VWAP" + (lv.vwapSigma?.takeIf { s -> s > 0.0 }?.let { s -> " · σ ${Fmt.price(s)}" } ?: "") })
         KeyRow("9 / 20 EMA (5m)", "${Fmt.price(lv.ema9)} / ${Fmt.price(lv.ema20)}", note = if (lv.ema9 != null && lv.ema20 != null) (if (lv.ema9 > lv.ema20) "9 over 20 — uptrend" else "9 under 20") else null)
         KeyRow("ATR (5m, 14)", Fmt.price(lv.atr), note = lv.atrPct?.let { "${Fmt.pct(it, 2)} of price" })
         KeyRow("RSI (5m, 14)", Fmt.oneDecimal(lv.rsi))
