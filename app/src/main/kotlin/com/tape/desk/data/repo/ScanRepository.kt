@@ -39,8 +39,7 @@ data class ScanResult(
 )
 
 /**
- * Gappers from Yahoo's predefined screens, ranked by gap, the top names
- * enriched with their own pre-market range. Runs on demand.
+ * The gap arithmetic, pure so it is testable against recorded screens.
  *
  * Yahoo's "previous close" moves with the session it considers current:
  * before the open, `regularMarketPrice` is still yesterday's close and
@@ -48,12 +47,52 @@ data class ScanResult(
  * gap is `preMarketChangePercent` against `regularMarketPrice`, and only
  * once the session is open is it the open against `regularMarketPreviousClose`.
  */
+object GapMath {
+    const val MIN_PRICE = 2.0
+    const val MAX_PRICE = 1_000.0
+    const val MIN_AVG_VOLUME = 300_000L
+
+    fun beforeOpen(now: Long): Boolean {
+        val today = Sessions.dateOf(now)
+        return now < Sessions.regularStart(today) && !Sessions.isWeekend(today)
+    }
+
+    /** Null when the row cannot be read honestly for this moment. */
+    fun candidate(r: ScreenerRow, now: Long): Gapper? {
+        if (r.price < MIN_PRICE || r.price > MAX_PRICE) return null
+        if ((r.avgVolume3m ?: 0L) < MIN_AVG_VOLUME) return null
+        val today = Sessions.dateOf(now)
+        val regStart = Sessions.regularStart(today)
+        val preStart = Sessions.preStart(today)
+        return if (beforeOpen(now)) {
+            // The pre-market print must come from today's pre-market session.
+            val pm = r.preMarketPrice ?: return null
+            val pmTs = r.preMarketTs ?: return null
+            if (pmTs < preStart) return null
+            val lastClose = r.price
+            val gap = r.preMarketChangePct ?: ((pm / lastClose - 1.0) * 100.0)
+            Gapper(r.symbol, r.name, pm, lastClose, gap, null, r.avgVolume3m, r.marketCap, r.exchange, r.delayedByMinutes, null, null, 0)
+        } else {
+            // Session open (or over): the regular print must be from today.
+            val rTs = r.regularMarketTs ?: return null
+            if (rTs < regStart) return null
+            val open = r.open ?: return null
+            val gap = (open / r.previousClose - 1.0) * 100.0
+            Gapper(r.symbol, r.name, open, r.previousClose, gap, r.price, r.avgVolume3m, r.marketCap, r.exchange, r.delayedByMinutes, null, null, 0)
+        }
+    }
+
+    fun candidates(rows: Collection<ScreenerRow>, now: Long, minGapPct: Double): List<Gapper> =
+        rows.mapNotNull { candidate(it, now) }.filter { it.gapPct >= minGapPct }.sortedByDescending { it.gapPct }
+}
+
+/**
+ * Gappers from Yahoo's predefined screens, ranked by gap, the top names
+ * enriched with their own pre-market range. Runs on demand.
+ */
 class ScanRepository(private val market: MarketRepository, private val yahoo: com.tape.desk.data.remote.YahooClient) {
     companion object {
         val SOURCES = listOf("day_gainers", "most_actives", "small_cap_gainers", "aggressive_small_caps")
-        private const val MIN_PRICE = 2.0
-        private const val MAX_PRICE = 1_000.0
-        private const val MIN_AVG_VOLUME = 300_000L
         private const val ENRICH_TOP = 15
     }
 
@@ -72,28 +111,7 @@ class ScanRepository(private val market: MarketRepository, private val yahoo: co
             SOURCES.map { id -> async { runCatching { yahoo.screener(id) }.getOrDefault(emptyList()) } }.awaitAll()
         }.forEach { list -> if (list.isEmpty()) failures++ else list.forEach { pool.putIfAbsent(it.symbol, it) } }
 
-        val beforeOpen = now < regStart && !Sessions.isWeekend(today)
-        val candidates = pool.values.mapNotNull { r ->
-            if (r.price < MIN_PRICE || r.price > MAX_PRICE) return@mapNotNull null
-            if ((r.avgVolume3m ?: 0L) < MIN_AVG_VOLUME) return@mapNotNull null
-            val g: Gapper = if (beforeOpen) {
-                // Pre-market print must be from today's pre-market session.
-                val pm = r.preMarketPrice ?: return@mapNotNull null
-                val pmTs = r.preMarketTs ?: return@mapNotNull null
-                if (pmTs < preStart) return@mapNotNull null
-                val lastClose = r.price
-                val gap = r.preMarketChangePct ?: ((pm / lastClose - 1.0) * 100.0)
-                Gapper(r.symbol, r.name, pm, lastClose, gap, null, r.avgVolume3m, r.marketCap, r.exchange, r.delayedByMinutes, null, null, 0)
-            } else {
-                // Session open (or over): the print must be from today.
-                val rTs = r.regularMarketTs ?: return@mapNotNull null
-                if (rTs < regStart) return@mapNotNull null
-                val open = r.open ?: return@mapNotNull null
-                val gap = (open / r.previousClose - 1.0) * 100.0
-                Gapper(r.symbol, r.name, open, r.previousClose, gap, r.price, r.avgVolume3m, r.marketCap, r.exchange, r.delayedByMinutes, null, null, 0)
-            }
-            if (g.gapPct < minGapPct) null else g
-        }.sortedByDescending { it.gapPct }
+        val candidates = GapMath.candidates(pool.values, now, minGapPct)
 
         val enriched = coroutineScope {
             candidates.take(ENRICH_TOP).map { g ->
@@ -109,7 +127,7 @@ class ScanRepository(private val market: MarketRepository, private val yahoo: co
             rows = enriched,
             fetchedAt = now,
             phase = Sessions.phase(now),
-            preMarketRead = beforeOpen,
+            preMarketRead = GapMath.beforeOpen(now),
             sources = SOURCES,
             minGapPct = minGapPct,
             error = when {
