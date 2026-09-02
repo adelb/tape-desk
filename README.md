@@ -73,6 +73,67 @@ pre-market volume as a share of a normal day. After the close the finished
 session is read as such. Every read is stamped with the print and the bar it
 came from; the Desk groups every name by bias, strongest tally first.
 
+## The daily backdrop (last 30 sessions)
+
+Every name also carries its last thirty daily bars, with today's bar built
+live from the session's prints (it replaces Yahoo's own partial daily row,
+which can be hours old). `engine/History.kt` turns them into a frame — 10 and
+20-session averages, daily ATR(14), the volume baseline of the twenty
+sessions before each day — and reads them the same way the session is read:
+
+| Lens | What is measured | Votes |
+|---|---|---|
+| Trend | close vs the 20-session average, and the average's slope over 10 sessions | over a rising average / under a falling one |
+| Momentum | the window's return, up/down split, current streak | ≥ +5% / ≤ −5% |
+| Position | distance from the window's high and low | within 3% of the high / of the low |
+| Structure | last 10 sessions' extremes vs the 10 before | higher highs and lows / lower |
+| Volatility | daily ATR, average range, daily σ | against when the average range is under 1.5% |
+| Volume | last 5 sessions vs the 20-session baseline; today's share | ≥ 1.3× / ≤ 0.7× |
+| Gaps | gap-ups of the desk's minimum size that closed over their open | ≥ 60% held / ≤ 40% |
+| Relative | the window's return against SPY's | ± 5% |
+
+The tally is shown as a **Tailwind**, **Headwind** or **Neutral** backdrop,
+and joins the live read as its Backdrop lens (a tailwind votes for the long,
+a headwind against, anything else is a note). The symbol screen shows the
+figures — window return, vs SPY, distance from the high, up/down days, best
+and worst day, daily ATR — every finding, and a table of the window's
+sessions (close, day, gap, range, volume against the twenty before).
+
+The chart switches between three ranges: **Session** (today on its fixed
+9:30–16:00 axis with VWAP bands, EMAs, opening range, yesterday's close,
+high and low, and the pre-market high and low), **5 sessions** (the last
+five sessions' 5-minute bars end to end, VWAP re-anchored at each open, the
+EMAs continuous, a rule between sessions) and **30 sessions** (daily candles
+with the 10 and 20-session averages, the window's high and low, and the
+volume baseline drawn over the volume pane). Touch-and-drag reads any bar.
+
+## The verdict (when to buy, when to sell)
+
+`engine/Playbook.kt` turns everything above into one instruction per name,
+rebuilt every poll and shown at the top of the symbol screen as an order
+ticket, and as a tag on every desk row:
+
+| Verdict | When |
+|---|---|
+| **Buy now** | a plan is armed, the print is through its trigger and not more than one ATR past it, the read is not defensive |
+| **Place a buy stop** | a plan is armed and the print is still under its trigger |
+| **Wait** | no plan armed (the nearest setup and what it needs are listed), the print is extended past a trigger, the plan cannot be sized, the read is defensive while a plan is armed, or the session has not opened |
+| **Stand aside** | the desk rails say so (entries used, loss limit), entries are closed for the day, the session is closed, or the read is defensive with nothing armed |
+| **Hold** | an open trade whose rules are intact — with the stop, the breakeven level, the trail rule, the VWAP exit and the flat-by time |
+| **Sell now** | the print is under the stop, the last 5-minute bar closed under VWAP, or the flat-by time has passed |
+| **Take profit** | the print is at or over the target |
+
+A buy verdict carries the whole order: entry and how to place it, stop and
+its distance, target and reward-to-risk, shares from the risk budget, cost,
+dollars at risk, and when the plan expires. Every verdict carries how the
+position gets sold, the measured reasons behind it (the live read's tally,
+the backdrop, the market regime, the replay's hit rate for that setup when a
+replay has run), and what must happen or what would flip it. Confidence is
+a score in the open: constructive read +2 / defensive −2, tailwind +1 /
+headwind −1, risk-on +1 / risk-off −1, replay hit rate ≥ 55% +1 / ≤ 40% −1;
+high at 3 or more, low at 0 or less. Mechanical exits (stop, target, rails,
+clock) are always high confidence.
+
 ## How decisions are made (integrity)
 
 - Plans arm on **completed 5-minute bars**; fills are evaluated **inside
@@ -91,7 +152,7 @@ came from; the Desk groups every name by bias, strongest tally first.
 ## Data
 
 Yahoo Finance public endpoints, no key: v8 chart (1-minute today with
-pre/post, 5-minute × 60 days, daily × 3 months), predefined screeners for
+pre/post, 5-minute × 60 days, daily × 6 months), predefined screeners for
 the gapper scan, the search endpoint for headlines and symbol lookup. US
 listings are real-time on Yahoo; the poll interval is the only lag. Yahoo
 throttles bursts (HTTP 429): the client backs off twice, the desk is capped
@@ -119,8 +180,8 @@ targetSdk 34 (35 caps dataSync foreground services at six hours a day).
 ## Layout
 
 ```
-engine/    pure Kotlin: Bar, Sessions, Indicators, Frame, Setups, TradeMachine, Risk, Backtester, Context, Analysis
+engine/    pure Kotlin: Bar, Sessions, Indicators, Frame, Setups, TradeMachine, Risk, Backtester, Context, Analysis, History, Playbook
 data/      YahooClient, Room (watch, cache, signals, journal), repositories, DeskRepository (the live runner)
 service/   DeskService (foreground poller), Notifier
-ui/        Carbon theme, components (SessionChart), Desk / Symbol / Scan / Journal / Setup screens
+ui/        Carbon theme, components (SessionChart, HistoryChart, HistoryViews, VerdictViews), Desk / Symbol / Scan / Journal / Setup screens
 ```

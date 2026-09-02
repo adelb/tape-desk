@@ -15,8 +15,8 @@ android {
         // 34 on purpose: targeting 35 caps dataSync foreground services at
         // six hours a day, shorter than a pre-market-to-close session.
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
         vectorDrawables { useSupportLibrary = true }
     }
 

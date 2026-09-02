@@ -28,7 +28,7 @@ class Container(app: Application) {
     val scan: ScanRepository by lazy { ScanRepository(market, yahoo) }
     val backtest: BacktestRepository by lazy { BacktestRepository(market, settings) }
     val desk: DeskRepository by lazy {
-        DeskRepository(market, settings, watch, db.signals(), journal) { symbol, signal -> notifier.postSignal(symbol, signal) }
+        DeskRepository(market, settings, watch, db.signals(), journal, backtest) { symbol, signal -> notifier.postSignal(symbol, signal) }
     }
     val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 }

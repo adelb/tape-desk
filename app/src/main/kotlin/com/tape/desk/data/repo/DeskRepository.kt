@@ -8,10 +8,15 @@ import com.tape.desk.engine.Backtester
 import com.tape.desk.engine.Bar
 import com.tape.desk.engine.Bars
 import com.tape.desk.engine.DeskConfig
+import com.tape.desk.engine.HistoryAnalyst
+import com.tape.desk.engine.HistoryFrame
+import com.tape.desk.engine.HistoryRead
 import com.tape.desk.engine.IndexRead
 import com.tape.desk.engine.Levels
 import com.tape.desk.engine.MarketContext
 import com.tape.desk.engine.MarketContextEngine
+import com.tape.desk.engine.Playbook
+import com.tape.desk.engine.Verdict
 import com.tape.desk.engine.Phase
 import com.tape.desk.engine.Regime
 import com.tape.desk.engine.Risk
@@ -56,7 +61,14 @@ data class SymbolRead(
     val historySessions: Int,
     val error: String?,
     /** The live read of this name, taken after the market context was known. */
-    val analysis: Analysis? = null
+    val analysis: Analysis? = null,
+    /** The daily backdrop: the last 30 sessions with today's bar live from the intraday prints. */
+    val history: HistoryFrame? = null,
+    val historyRead: HistoryRead? = null,
+    /** The last five sessions' regular 5-minute bars, oldest first, today last (completed bars plus the forming one). */
+    val recentSessions: List<Pair<LocalDate, List<Bar>>> = emptyList(),
+    /** What the playbook says to do at this print: buy, sell, hold, wait or stand aside, with the order fully specified. */
+    val verdict: Verdict? = null
 ) {
     val dayPct: Double? get() {
         val p = price ?: return null
@@ -90,7 +102,9 @@ data class DeskState(
     val lastPollTs: Long,
     val polling: Boolean,
     val rateLimited: Boolean,
-    val pollCount: Int
+    val pollCount: Int,
+    /** SPY's return over the last 30 sessions — the benchmark every name's backdrop is read against; null when SPY's daily bars are missing. */
+    val benchmarkReturnPct: Double? = null
 ) {
     companion object {
         fun initial(config: DeskConfig): DeskState = DeskState(
@@ -112,6 +126,7 @@ class DeskRepository(
     private val watch: WatchRepository,
     private val signals: SignalDao,
     private val journal: JournalRepository,
+    private val backtest: BacktestRepository?,
     private val notify: (symbol: String, signal: Signal) -> Unit
 ) {
     companion object {
@@ -137,13 +152,14 @@ class DeskRepository(
             val config = settings.config.value
             val symbols = watch.all()
             val now = Sessions.nowTs()
+            val bench = runCatching { benchmarkReturn() }.getOrNull()
             val reads = coroutineScope {
                 symbols.map { w -> async { gate.withPermit { readSymbol(w.symbol, w.name, config, now) } } }.awaitAll()
             }
             val context = runCatching { readContext() }.getOrNull()
             val rails = journal.railsForToday(config)
             val readAt = Sessions.nowTs()
-            val analysed = reads.map { it.copy(analysis = analyse(it, context, rails, readAt)) }
+            val analysed = reads.map { analyse(it, context, rails, readAt, bench, config) }
             val date = reads.firstNotNullOfOrNull { it.sessionDate } ?: Sessions.lastWeekday(Sessions.todayNy())
             val rateLimited = now - market.lastRateLimitTs < 120L
             val next = DeskState(
@@ -155,7 +171,8 @@ class DeskRepository(
                 lastPollTs = Sessions.nowTs(),
                 polling = false,
                 rateLimited = rateLimited,
-                pollCount = _state.value.pollCount + 1
+                pollCount = _state.value.pollCount + 1,
+                benchmarkReturnPct = bench
             )
             _state.value = next
             next
@@ -166,17 +183,42 @@ class DeskRepository(
     suspend fun refreshOne(symbol: String, name: String = ""): SymbolRead {
         val config = settings.config.value
         val before = _state.value
+        val bench = before.benchmarkReturnPct ?: runCatching { benchmarkReturn() }.getOrNull()
         val read = readSymbol(symbol, name.ifBlank { before.reads.firstOrNull { it.symbol == symbol }?.name ?: "" }, config, Sessions.nowTs())
-            .let { it.copy(analysis = analyse(it, before.context, before.rails, Sessions.nowTs())) }
+            .let { analyse(it, before.context, before.rails, Sessions.nowTs(), bench, config) }
         val cur = _state.value
         val reads = if (cur.reads.any { it.symbol == symbol }) cur.reads.map { if (it.symbol == symbol) read else it } else cur.reads + read
-        _state.value = cur.copy(reads = reads, date = read.sessionDate ?: cur.date, phase = Sessions.phase(Sessions.nowTs()))
+        _state.value = cur.copy(
+            reads = reads, date = read.sessionDate ?: cur.date, phase = Sessions.phase(Sessions.nowTs()),
+            benchmarkReturnPct = cur.benchmarkReturnPct ?: bench
+        )
         return read
     }
 
-    /** The live read of one name from everything the poll measured. Never throws; a failure reads as "no read". */
-    private fun analyse(r: SymbolRead, context: MarketContext?, rails: Risk.Rails, now: Long): Analysis? =
-        runCatching { Analyst.read(r.frame, r.timeline, r.forming, r.price, r.priceTs, context, rails, now) }.getOrNull()
+    /**
+     * The reads of one name from everything the poll measured: the 30-session
+     * backdrop first (against the benchmark), then the live read with that
+     * backdrop as one of its lenses, then the playbook's verdict from both —
+     * with the replay's numbers for the plan's setup when a replay has run.
+     * Never throws; a failure reads as "no read".
+     */
+    private fun analyse(r: SymbolRead, context: MarketContext?, rails: Risk.Rails, now: Long, benchmark: Double?, config: DeskConfig): SymbolRead {
+        val hr = runCatching { HistoryAnalyst.read(r.history, benchmark) }.getOrNull()
+        val a = runCatching { Analyst.read(r.frame, r.timeline, r.forming, r.price, r.priceTs, context, rails, now, hr) }.getOrNull()
+        val v = runCatching {
+            val kind = r.timeline?.open?.kind ?: r.timeline?.armed?.firstOrNull()?.kind ?: a?.nearest?.kind
+            val evidence = kind?.let { k -> backtest?.cached(r.symbol, config)?.perSetup?.get(k) }
+            Playbook.read(a, hr, r.timeline, r.levels, config, rails, evidence, context, r.price, r.priceTs, now, r.sessionDate)
+        }.getOrNull()
+        return r.copy(analysis = a, historyRead = hr, verdict = v)
+    }
+
+    /** SPY's 30-session return from its daily bars; null when they are missing or the window has no base close. */
+    private suspend fun benchmarkReturn(): Double? {
+        val daily = market.daily("SPY").data
+        if (daily.isEmpty()) return null
+        return HistoryFrame(daily).returnPct.takeUnless { it.isNaN() }
+    }
 
     /** One symbol, fully read. Never throws; failures are reported in the read. */
     suspend fun readSymbol(symbol: String, name: String, config: DeskConfig, now: Long): SymbolRead {
@@ -256,6 +298,16 @@ class DeskRepository(
         if (lastPrint != null && lastPrint.ts + 60L >= metaTs) { price = lastPrint.close; priceTs = lastPrint.ts }
         else { price = metaPrice ?: lastPrint?.close; priceTs = if (metaPrice != null) metaTs else lastPrint?.ts }
 
+        // The daily backdrop: Yahoo's daily bars (or, without them, days built from
+        // the 5-minute history), with today's bar live from the session's prints.
+        val regularToday = regular1m.ifEmpty { histToday?.regular ?: emptyList() }
+        val liveBar = HistoryFrame.liveBar(sessionDate, regularToday, price)
+        val dailyBars = dailyFeed.data.ifEmpty { HistoryFrame.dailyFromSessions(histDays) }
+        val history = HistoryFrame(dailyBars, HistoryFrame.DEFAULT_WINDOW, liveBar, sessionDate, config.minGapPct).takeUnless { it.isEmpty }
+        val todayBars5m = completed5m + listOfNotNull(forming)
+        val recentSessions = priorDays.takeLast(4).map { it.date to it.regular } +
+            (if (todayBars5m.isNotEmpty()) listOf(sessionDate to todayBars5m) else emptyList())
+
         val levels = if (frame.n > 0) frame.levelsAt(frame.n - 1) else null
         val error = when {
             chart == null && histToday == null -> "No prints from Yahoo"
@@ -271,7 +323,9 @@ class DeskRepository(
             frame = frame, timeline = timeline, levels = levels,
             feed = todayFeed.status, fetchedAt = todayFeed.fetchedAt,
             historyStatus = histFeed.status, historySessions = priorDays.size,
-            error = error
+            error = error,
+            history = history,
+            recentSessions = recentSessions
         )
     }
 

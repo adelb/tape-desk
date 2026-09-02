@@ -63,10 +63,10 @@ class MarketRepository(
             yahoo.chart(symbol, range = "60d", interval = "5m", includePrePost = true)?.bars
         }
 
-    /** Three months of daily bars: yesterday's official levels, average volume, daily ATR. */
+    /** Six months of daily bars: yesterday's official levels, average volume, daily ATR, and the 30-session backdrop with its averages warmed up. */
     suspend fun daily(symbol: String, force: Boolean = false): Feed<List<Bar>> =
         cachedBars("daily:$symbol", DAILY_MAX_AGE_S, force) {
-            yahoo.chart(symbol, range = "3mo", interval = "1d", includePrePost = false)?.bars
+            yahoo.chart(symbol, range = "6mo", interval = "1d", includePrePost = false)?.bars
         }
 
     suspend fun quoteMeta(symbol: String): ChartMeta? =

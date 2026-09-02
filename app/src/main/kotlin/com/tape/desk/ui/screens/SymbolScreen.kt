@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +44,10 @@ import com.tape.desk.data.repo.Feed
 import com.tape.desk.data.repo.FeedStatus
 import com.tape.desk.data.repo.SymbolRead
 import com.tape.desk.engine.BacktestResult
+import com.tape.desk.engine.Bar
 import com.tape.desk.engine.DeskConfig
+import com.tape.desk.engine.HistoryFrame
+import com.tape.desk.engine.Indicators
 import com.tape.desk.engine.Levels
 import com.tape.desk.engine.Plan
 import com.tape.desk.engine.Risk
@@ -55,10 +59,15 @@ import com.tape.desk.engine.Setups
 import com.tape.desk.engine.SignalType
 import com.tape.desk.engine.Trade
 import com.tape.desk.ui.components.AnalysisBlock
+import com.tape.desk.ui.components.CandleChart
+import com.tape.desk.ui.components.ChartSeries
 import com.tape.desk.ui.components.ChartLevel
 import com.tape.desk.ui.components.GhostButton
 import com.tape.desk.ui.components.InlineNotice
 import com.tape.desk.ui.components.KeyRow
+import com.tape.desk.ui.components.PerformanceBlock
+import com.tape.desk.ui.components.SessionsTable
+import com.tape.desk.ui.components.Segmented
 import com.tape.desk.ui.components.NoticeKind
 import com.tape.desk.ui.components.PrimaryButton
 import com.tape.desk.ui.components.Rule
@@ -70,6 +79,7 @@ import com.tape.desk.ui.components.Stat
 import com.tape.desk.ui.components.Tag
 import com.tape.desk.ui.components.TagStyle
 import com.tape.desk.ui.components.Tile
+import com.tape.desk.ui.components.VerdictCard
 import com.tape.desk.ui.theme.Carbon
 import com.tape.desk.ui.theme.Space
 import com.tape.desk.ui.theme.TapeType
@@ -162,6 +172,7 @@ fun SymbolScreen(symbol: String, onBack: () -> Unit, vm: SymbolViewModel = viewM
     var now by remember { mutableStateOf(Sessions.nowTs()) }
     var logging by remember { mutableStateOf<JournalDraft?>(null) }
     var closing by remember { mutableStateOf(false) }
+    var range by rememberSaveable { mutableStateOf(ChartRange.SESSION) }
     LaunchedEffect(Unit) { while (true) { now = Sessions.nowTs(); delay(1000) } }
 
     val tl = read?.timeline
@@ -171,15 +182,24 @@ fun SymbolScreen(symbol: String, onBack: () -> Unit, vm: SymbolViewModel = viewM
     LazyColumn(Modifier.fillMaxSize()) {
         item { Header(symbol, read, now, refreshing, onBack, vm::refresh) }
         item {
-            val extra = ArrayList<ChartLevel>()
-            read?.levels?.prevHigh?.let { extra.add(ChartLevel(it, "Prev high", Carbon.levelPrev)) }
-            SessionChart(frame = read?.frame, forming = read?.forming, plan = plan, trade = open, lastPrice = read?.price, extraLevels = extra)
+            when (range) {
+                ChartRange.SESSION -> SessionChart(frame = read?.frame, forming = read?.forming, plan = plan, trade = open, lastPrice = read?.price)
+                ChartRange.FIVE -> RecentSessionsChart(read)
+                ChartRange.THIRTY -> HistoryWindowChart(read)
+            }
         }
-        item { Legend() }
+        item {
+            Box(Modifier.padding(horizontal = Space.lg, vertical = Space.sm)) {
+                Segmented(ChartRange.values().map { it to it.label }, range, { range = it })
+            }
+        }
+        item { Legend(range) }
         val err = read?.error
         if (err != null) {
             item { Box(Modifier.padding(horizontal = Space.lg, vertical = Space.sm)) { InlineNotice(if (read?.hasData == true) NoticeKind.WARNING else NoticeKind.ERROR, err) } }
         }
+        item { SectionLabel("Verdict", trailing = read?.verdict?.let { "${it.action.label} · ${it.confidence.label.lowercase()}" }) }
+        item { VerdictCard(read?.verdict, now, Modifier.padding(horizontal = Space.lg)) }
         val analysis = read?.analysis
         item { SectionLabel("Analysis", trailing = analysis?.let { "print ${Fmt.timeNySeconds(it.priceTs)} ET" }) }
         item {
@@ -190,6 +210,14 @@ fun SymbolScreen(symbol: String, onBack: () -> Unit, vm: SymbolViewModel = viewM
                 now = now,
                 modifier = Modifier.padding(horizontal = Space.lg)
             )
+        }
+        val history = read?.history
+        val historyRead = read?.historyRead
+        item { SectionLabel("Performance", trailing = historyRead?.let { "${it.sessions} sessions · to ${Fmt.dateCompact(it.to)}" }) }
+        item { PerformanceBlock(history, historyRead, Modifier.padding(horizontal = Space.lg)) }
+        if (history != null && !history.isEmpty) {
+            item { SectionLabel("Sessions", trailing = "newest first · ${if (history.hasLive) "today live" else "last closed"}") }
+            item { SessionsTable(history, Modifier.padding(horizontal = Space.lg)) }
         }
         if (open != null) {
             item { SectionLabel("Open trade") }
@@ -310,12 +338,127 @@ private fun Header(symbol: String, read: SymbolRead?, now: Long, refreshing: Boo
     }
 }
 
+/** What the chart shows: today's session on its fixed axis, the last five sessions, or the last thirty days. */
+enum class ChartRange(val label: String) { SESSION("Session"), FIVE("5 sessions"), THIRTY("30 sessions") }
+
 @Composable
-private fun Legend() {
+private fun Legend(range: ChartRange) {
     Row(Modifier.fillMaxWidth().padding(horizontal = Space.lg, vertical = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.md)) {
-        LegendItem(Carbon.vwap, "VWAP ±1σ"); LegendItem(Carbon.ema9, "9 EMA"); LegendItem(Carbon.ema20, "20 EMA")
-        LegendItem(Carbon.textHelper, "OR"); LegendItem(Carbon.levelPrev, "Prev"); LegendItem(Carbon.levelPre, "PM")
+        when (range) {
+            ChartRange.SESSION -> {
+                LegendItem(Carbon.vwap, "VWAP ±1σ"); LegendItem(Carbon.ema9, "9 EMA"); LegendItem(Carbon.ema20, "20 EMA")
+                LegendItem(Carbon.textHelper, "OR"); LegendItem(Carbon.levelPrev, "Prev"); LegendItem(Carbon.levelPre, "PM")
+            }
+            ChartRange.FIVE -> {
+                LegendItem(Carbon.vwap, "VWAP per session"); LegendItem(Carbon.ema9, "9 EMA"); LegendItem(Carbon.ema20, "20 EMA")
+                LegendItem(Carbon.levelPrev, "Prev close"); LegendItem(Carbon.daySeparator, "Session")
+            }
+            ChartRange.THIRTY -> {
+                LegendItem(Carbon.sma20, "20 SMA"); LegendItem(Carbon.sma10, "10 SMA"); LegendItem(Carbon.levelWindow, "30d high / low")
+                LegendItem(Carbon.volumeAvg, "Avg volume")
+            }
+        }
     }
+}
+
+/** The last five sessions' 5-minute bars end to end: VWAP anchored at each open, the EMAs continuous across sessions. */
+private class RecentView(
+    val bars: List<Bar>, val separators: List<Int>, val xLabels: List<Pair<Int, String>>,
+    val vwap: DoubleArray, val ema9: DoubleArray, val ema20: DoubleArray
+)
+
+private fun recentView(sessions: List<Pair<java.time.LocalDate, List<Bar>>>): RecentView {
+    val bars = sessions.flatMap { it.second }
+    val separators = ArrayList<Int>()
+    val xLabels = ArrayList<Pair<Int, String>>()
+    val vwap = DoubleArray(bars.size) { Double.NaN }
+    var i = 0
+    sessions.forEachIndexed { k, (d, list) ->
+        if (list.isEmpty()) return@forEachIndexed
+        if (k > 0) separators.add(i)
+        xLabels.add(i to Fmt.dateCompact(d))
+        val v = Indicators.vwap(list).vwap
+        for (j in list.indices) vwap[i + j] = v[j]
+        i += list.size
+    }
+    val closes = DoubleArray(bars.size) { bars[it].close }
+    return RecentView(bars, separators, xLabels, vwap, Indicators.ema(closes, 9), Indicators.ema(closes, 20))
+}
+
+@Composable
+private fun RecentSessionsChart(read: SymbolRead?) {
+    val sessions = read?.recentSessions ?: emptyList()
+    val view = remember(sessions) { recentView(sessions) }
+    val forming = read?.forming != null && sessions.lastOrNull()?.first == read.sessionDate
+    val levels = ArrayList<ChartLevel>()
+    read?.levels?.prevClose?.let { levels.add(ChartLevel(it, "Prev close", Carbon.levelPrev)) }
+    CandleChart(
+        bars = view.bars,
+        series = listOf(
+            ChartSeries(view.vwap, Carbon.vwap, 2f, "VWAP"),
+            ChartSeries(view.ema9, Carbon.ema9, 1.5f, "9 EMA"),
+            ChartSeries(view.ema20, Carbon.ema20, 1.5f, "20 EMA")
+        ),
+        levels = levels,
+        separators = view.separators,
+        xLabels = view.xLabels,
+        formingLast = forming,
+        lastPrice = read?.price,
+        readout = { i ->
+            val b = view.bars[i]
+            val v = view.vwap[i].takeUnless { it.isNaN() }?.let { "  VWAP ${Fmt.price(it)}" } ?: ""
+            "${Fmt.dateCompact(Sessions.dateOf(b.ts))} ${Fmt.timeNy(b.ts)}  O ${Fmt.price(b.open)}  H ${Fmt.price(b.high)}  L ${Fmt.price(b.low)}  C ${Fmt.price(b.close)}  V ${Fmt.volume(b.volume)}$v"
+        },
+        emptyText = "No 5-minute history for this name yet"
+    )
+}
+
+/** The thirty-session window as daily candles with the averages, the window's extremes and the volume baseline. */
+private class HistoryView(
+    val bars: List<Bar>, val sma20: DoubleArray, val sma10: DoubleArray, val avgVol: DoubleArray,
+    val levels: List<ChartLevel>, val xLabels: List<Pair<Int, String>>
+)
+
+private fun historyView(h: HistoryFrame): HistoryView {
+    val s = h.windowStart
+    val n = h.windowRows.size
+    val bars = h.windowRows.map { it.bar }
+    val levels = ArrayList<ChartLevel>()
+    if (!h.high.isNaN()) levels.add(ChartLevel(h.high, "${n}d high", Carbon.levelWindow))
+    if (!h.low.isNaN()) levels.add(ChartLevel(h.low, "${n}d low", Carbon.levelWindow))
+    // One label per week: the first session after each weekend.
+    val xLabels = ArrayList<Pair<Int, String>>()
+    h.windowRows.forEachIndexed { i, r ->
+        if (i == 0 || r.date.dayOfWeek.value < h.windowRows[i - 1].date.dayOfWeek.value) xLabels.add(i to Fmt.dateCompact(r.date))
+    }
+    return HistoryView(
+        bars, h.sma20.copyOfRange(s, s + n), h.sma10.copyOfRange(s, s + n), h.avgVolumeBefore.copyOfRange(s, s + n), levels, xLabels
+    )
+}
+
+@Composable
+private fun HistoryWindowChart(read: SymbolRead?) {
+    val h = read?.history
+    val view = remember(h) { h?.takeUnless { it.isEmpty }?.let { historyView(it) } }
+    if (h == null || view == null) {
+        CandleChart(bars = emptyList(), readout = { "" }, emptyText = "No daily history for this name yet")
+        return
+    }
+    CandleChart(
+        bars = view.bars,
+        series = listOf(ChartSeries(view.sma20, Carbon.sma20, 1.5f, "20 SMA"), ChartSeries(view.sma10, Carbon.sma10, 1f, "10 SMA")),
+        levels = view.levels,
+        xLabels = view.xLabels,
+        formingLast = h.hasLive && h.liveIndex == h.lastIndex,
+        lastPrice = read.price,
+        volumeReference = view.avgVol,
+        readout = { i ->
+            val r = h.windowRows[i]
+            "${Fmt.dateShort(r.date)}  O ${Fmt.price(r.bar.open)}  H ${Fmt.price(r.bar.high)}  L ${Fmt.price(r.bar.low)}  C ${Fmt.price(r.close)}  ${Fmt.signedPct(r.changePct)}  V ${Fmt.volume(r.volume)}" +
+                (view.avgVol[i].takeUnless { it.isNaN() }?.let { "  avg ${Fmt.volume(it)}" } ?: "")
+        },
+        emptyText = "No daily history for this name yet"
+    )
 }
 
 @Composable

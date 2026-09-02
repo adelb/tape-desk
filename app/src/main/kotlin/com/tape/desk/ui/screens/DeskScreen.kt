@@ -66,6 +66,7 @@ import com.tape.desk.ui.components.Tag
 import com.tape.desk.ui.components.TagStyle
 import com.tape.desk.ui.components.Tile
 import com.tape.desk.ui.components.ToggleRow
+import com.tape.desk.ui.components.actionStyle
 import com.tape.desk.ui.components.biasStyle
 import com.tape.desk.ui.components.biasTone
 import com.tape.desk.ui.theme.Carbon
@@ -404,11 +405,21 @@ private fun WatchRow(w: WatchEntity, read: SymbolRead?, now: Long, onOpen: () ->
             Spacer(Modifier.width(Space.sm))
             Text(line.text, style = TapeType.bodyCompact01, color = Carbon.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         }
+        // The playbook's verdict: what to do with this name right now, in one line.
+        read?.verdict?.let { v ->
+            Spacer(Modifier.height(6.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Tag(v.action.label, actionStyle(v.action))
+                Spacer(Modifier.width(Space.sm))
+                Text(v.headline, style = TapeType.bodyCompact01, color = Carbon.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val lv = read?.levels
             val a = read?.analysis
             val parts = ArrayList<String>()
+            read?.historyRead?.returnPct?.takeUnless { it.isNaN() }?.let { parts.add("30d ${Fmt.signedPct(it, 0)}") }
             lv?.vsVwapPct?.let { parts.add("VWAP ${Fmt.signedPct(it)}") }
             lv?.relVolume?.let { parts.add("RVOL ${Fmt.ratio(it)}") }
             // The bias tally takes the range's place once there is a read.

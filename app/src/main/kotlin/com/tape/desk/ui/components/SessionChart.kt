@@ -41,8 +41,8 @@ data class ChartLevel(val price: Double, val label: String, val color: Color, va
 /**
  * The session as the engine sees it: 5-minute candles across a fixed
  * 9:30–16:00 axis, VWAP with its ±1σ band, the 9/20 EMAs, the opening range,
- * yesterday's and pre-market levels, and the live plan or trade lines.
- * Touch-and-drag reads any bar.
+ * yesterday's close, high and low, the pre-market high and low, and the live
+ * plan or trade lines. Touch-and-drag reads any bar.
  */
 @Composable
 fun SessionChart(
@@ -139,12 +139,13 @@ private fun DrawScope.drawSession(
     val reach = max(hi - lo, (hi + lo) / 2.0 * 0.02) * 1.5
     val nearLo = lo - reach; val nearHi = hi + reach
     fun near(v: Double?): Boolean = v != null && !v.isNaN() && v > 0 && v >= nearLo && v <= nearHi
-    listOfNotNull(frame.daily.prevClose, frame.preHigh, frame.preLow).filter(::near).forEach(::include)
+    listOfNotNull(frame.daily.prevClose, frame.daily.prevHigh, frame.daily.prevLow, frame.preHigh, frame.preLow).filter(::near).forEach(::include)
     extraLevels.map { it.price }.filter(::near).forEach(::include)
     val pad = (hi - lo) * 0.06
     lo -= pad; hi += pad
     if (hi <= lo) { hi = lo + 1.0 }
     fun y(p: Double): Float = (top + priceH - ((p - lo) / (hi - lo) * priceH)).toFloat()
+    val lanes = LabelLanes(textPx, top + textPx * 1.2f, top + priceH)
     /** Where to draw a reference line: its own price, or the edge it lies beyond — stacked so pinned labels never overlap. */
     var pinnedTop = 0
     var pinnedBottom = 0
@@ -170,14 +171,17 @@ private fun DrawScope.drawSession(
         val x1 = frame.orMinutes / 5f * slotW
         drawRect(Carbon.openingRange, Offset(0f, y(frame.orHigh)), Size(x1, y(frame.orLow) - y(frame.orHigh)))
         drawRect(Carbon.openingRange, Offset(x1, y(frame.orHigh)), Size(plotW - x1, y(frame.orLow) - y(frame.orHigh)))
-        drawLevel(y(frame.orHigh), plotW, "OR high", Carbon.textHelper, true, paint, textPx)
-        drawLevel(y(frame.orLow), plotW, "OR low", Carbon.textHelper, true, paint, textPx)
+        drawLevel(y(frame.orHigh), plotW, "OR high", Carbon.textHelper, true, paint, textPx, lanes)
+        drawLevel(y(frame.orLow), plotW, "OR low", Carbon.textHelper, true, paint, textPx, lanes)
     }
 
-    // Yesterday's close and pre-market range — pinned to an edge when far away.
-    frame.daily.prevClose?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "Prev close ${Fmt.price(it)}$mark", Carbon.levelPrev, true, paint, textPx) }
-    frame.preHigh?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "PM high ${Fmt.price(it)}$mark", Carbon.levelPre, true, paint, textPx) }
-    extraLevels.forEach { val (yy, mark) = yPinned(it.price); drawLevel(yy, plotW, "${it.label} ${Fmt.price(it.price)}$mark", it.color, it.dashed, paint, textPx) }
+    // Yesterday's close, high and low, and the pre-market range — pinned to an edge when far away.
+    frame.daily.prevHigh?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "Y-high ${Fmt.price(it)}$mark", Carbon.levelPrev, true, paint, textPx, lanes) }
+    frame.daily.prevClose?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "Prev close ${Fmt.price(it)}$mark", Carbon.levelPrev, true, paint, textPx, lanes) }
+    frame.daily.prevLow?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "Y-low ${Fmt.price(it)}$mark", Carbon.levelPrev, true, paint, textPx, lanes) }
+    frame.preHigh?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "PM high ${Fmt.price(it)}$mark", Carbon.levelPre, true, paint, textPx, lanes) }
+    frame.preLow?.let { val (yy, mark) = yPinned(it); drawLevel(yy, plotW, "PM low ${Fmt.price(it)}$mark", Carbon.levelPre, true, paint, textPx, lanes) }
+    extraLevels.forEach { val (yy, mark) = yPinned(it.price); drawLevel(yy, plotW, "${it.label} ${Fmt.price(it.price)}$mark", it.color, it.dashed, paint, textPx, lanes) }
 
     // VWAP band and line (on the same 5-minute bars the engine reads).
     val n = frame.n
@@ -225,13 +229,13 @@ private fun DrawScope.drawSession(
 
     // Plan or trade lines.
     if (trade != null) {
-        drawLevel(y(trade.entry), plotW, "Entry ${Fmt.price(trade.entry)}", Carbon.entry, false, paint, textPx)
-        drawLevel(y(trade.stop), plotW, "Stop ${Fmt.price(trade.stop)}", Carbon.stop, false, paint, textPx)
-        drawLevel(y(trade.target), plotW, "Target ${Fmt.price(trade.target)}", Carbon.target, false, paint, textPx)
+        drawLevel(y(trade.entry), plotW, "Entry ${Fmt.price(trade.entry)}", Carbon.entry, false, paint, textPx, lanes)
+        drawLevel(y(trade.stop), plotW, "Stop ${Fmt.price(trade.stop)}", Carbon.stop, false, paint, textPx, lanes)
+        drawLevel(y(trade.target), plotW, "Target ${Fmt.price(trade.target)}", Carbon.target, false, paint, textPx, lanes)
     } else if (plan != null) {
-        drawLevel(y(plan.trigger), plotW, "Buy ${Fmt.price(plan.trigger)}", Carbon.entry, false, paint, textPx)
-        drawLevel(y(plan.stop), plotW, "Stop ${Fmt.price(plan.stop)}", Carbon.stop, false, paint, textPx)
-        drawLevel(y(plan.target), plotW, "Target ${Fmt.price(plan.target)}", Carbon.target, false, paint, textPx)
+        drawLevel(y(plan.trigger), plotW, "Buy ${Fmt.price(plan.trigger)}", Carbon.entry, false, paint, textPx, lanes)
+        drawLevel(y(plan.stop), plotW, "Stop ${Fmt.price(plan.stop)}", Carbon.stop, false, paint, textPx, lanes)
+        drawLevel(y(plan.target), plotW, "Target ${Fmt.price(plan.target)}", Carbon.target, false, paint, textPx, lanes)
     }
 
     // Last print marker on the right edge.
@@ -276,7 +280,7 @@ private fun DrawScope.drawSeries(
 
 private fun DrawScope.drawLevel(
     yy: Float, plotW: Float, label: String, color: Color, dashed: Boolean,
-    paint: android.graphics.Paint, textPx: Float
+    paint: android.graphics.Paint, textPx: Float, lanes: LabelLanes? = null
 ) {
     if (yy.isNaN()) return
     drawLine(
@@ -287,9 +291,32 @@ private fun DrawScope.drawLevel(
         255, (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt()
     )
     val w = paint.measureText(label)
-    drawRect(Carbon.background, Offset(plotW - w - 8f, yy - textPx * 1.15f), Size(w + 6f, textPx * 1.2f))
-    drawContext.canvas.nativeCanvas.drawText(label, plotW - w - 5f, yy - textPx * 0.25f, paint)
+    val ly = lanes?.place(yy) ?: yy
+    drawRect(Carbon.background, Offset(plotW - w - 8f, ly - textPx * 1.15f), Size(w + 6f, textPx * 1.2f))
+    drawContext.canvas.nativeCanvas.drawText(label, plotW - w - 5f, ly - textPx * 0.25f, paint)
 }
+/**
+ * Keeps level labels from overprinting when two levels sit a few cents
+ * apart: a label takes its own line's height when free, else the nearest
+ * free lane below it, then above, so the line always stays at its price
+ * and only the label steps aside.
+ */
+internal class LabelLanes(private val textPx: Float, private val minY: Float, private val maxY: Float) {
+    private val used = ArrayList<Float>()
+    fun place(y: Float): Float {
+        val step = textPx * 1.25f
+        for (k in 0..12) {
+            val candidates = if (k == 0) listOf(y) else listOf(y + k * step, y - k * step)
+            for (cand in candidates) {
+                if (cand < minY || cand > maxY) continue
+                if (used.none { kotlin.math.abs(it - cand) < step }) { used.add(cand); return cand }
+            }
+        }
+        used.add(y)
+        return y
+    }
+}
+
 
 private val Int.sp: androidx.compose.ui.unit.TextUnit get() = androidx.compose.ui.unit.TextUnit(this.toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)
 

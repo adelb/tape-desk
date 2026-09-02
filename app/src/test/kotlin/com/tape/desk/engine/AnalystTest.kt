@@ -192,4 +192,59 @@ class AnalystTest {
         assertTrue(a.flipsOn!!.contains("close under VWAP"))
         assertTrue(a.above.any { it.name == "Target" && it.price == 10.78 })
     }
+
+    @Test
+    fun missingBackdropIsANoteAndNeverAVote() {
+        val f = Fixtures.frame(Fixtures.orbOpening(), orbOnly, daily = roomy)
+        val tl = TradeMachine(orbOnly).run(f)
+        val now = f.endTs(2)
+        val without = Analyst.read(f, tl, null, 10.18, now, null, null, now)!!
+        val explicit = Analyst.read(f, tl, null, 10.18, now, null, null, now, null)!!
+        val b = finding(without, Lens.BACKDROP)
+        assertEquals(Tone.NOTE, b.tone)
+        assertTrue(b.text.startsWith("No daily history yet"))
+        assertEquals(without.forVotes, explicit.forVotes)
+        assertEquals(without.againstVotes, explicit.againstVotes)
+        assertEquals(without.bias, explicit.bias)
+    }
+
+    /** Forty weekdays rising 1% a day, ending the session before [Fixtures.DAY]. */
+    private fun risingDaily(count: Int = 40): List<Bar> {
+        val dates = ArrayList<java.time.LocalDate>()
+        var day = d.minusDays(1)
+        while (dates.size < count) {
+            if (!Sessions.isWeekend(day)) dates.add(0, day)
+            day = day.minusDays(1)
+        }
+        var open = 10.0
+        return dates.map { date ->
+            val close = open * 1.01
+            val bar = Bar(Sessions.regularStart(date), open, close * 1.005, open * 0.995, close, 100_000L)
+            open = close
+            bar
+        }
+    }
+
+    @Test
+    fun dailyTailwindVotesForTheLong() {
+        val history = HistoryFrame(risingDaily())
+        val hr = HistoryAnalyst.read(history, null)
+        assertNotNull(hr)
+        assertEquals(Backdrop.TAILWIND, hr.backdrop)
+        assertEquals(Tone.FOR, hr.findings.single { it.lens == HistoryLens.TREND }.tone)
+        assertEquals(Tone.FOR, hr.findings.single { it.lens == HistoryLens.MOMENTUM }.tone)
+        assertEquals(Tone.FOR, hr.findings.single { it.lens == HistoryLens.POSITION }.tone)
+        assertEquals(Tone.FOR, hr.findings.single { it.lens == HistoryLens.STRUCTURE }.tone)
+        assertEquals(Tone.NOTE, hr.findings.single { it.lens == HistoryLens.RELATIVE }.tone) // no benchmark given
+
+        val f = Fixtures.frame(Fixtures.orbOpening(), orbOnly, daily = roomy)
+        val tl = TradeMachine(orbOnly).run(f)
+        val now = f.endTs(2)
+        val a = Analyst.read(f, tl, null, 10.18, now, null, null, now, hr)!!
+        val b = finding(a, Lens.BACKDROP)
+        assertEquals(Tone.FOR, b.tone)
+        assertTrue(b.text.startsWith("Tailwind over ${hr.sessions} sessions"))
+        assertEquals("daily tailwind", b.short)
+        assertTrue(a.summary.contains("daily tailwind"))
+    }
 }

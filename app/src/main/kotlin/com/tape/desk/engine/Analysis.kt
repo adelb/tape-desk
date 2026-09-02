@@ -24,6 +24,7 @@ enum class Lens(val label: String) {
     VOLUME("Volume"),
     MOMENTUM("Momentum"),
     ROOM("Room"),
+    BACKDROP("Backdrop"),
     MARKET("Market"),
     CLOCK("Clock"),
     DESK("Desk")
@@ -41,8 +42,9 @@ data class NearestSetup(val kind: SetupKind, val status: SetupStatus, val level:
 /**
  * The live read of one name: every fact the desk can measure, tallied into a
  * bias, with the levels around the print, the setup nearest to it and the
- * condition that would flip the read. Rebuilt from scratch every poll; nothing
- * here is remembered between polls, so it can never drift from the data.
+ * condition that would flip the read. The 30-session backdrop ([HistoryRead])
+ * joins as one lens. Rebuilt from scratch every poll; nothing here is
+ * remembered between polls, so it can never drift from the data.
  */
 data class Analysis(
     val bias: Bias,
@@ -110,12 +112,14 @@ object Analyst {
         priceTs: Long?,
         context: MarketContext?,
         rails: Risk.Rails?,
-        now: Long
+        now: Long,
+        /** The 30-session backdrop read, when daily bars were on hand; null reads as a note, never a vote. */
+        history: HistoryRead? = null
     ): Analysis? {
         if (frame == null || price == null || priceTs == null || price.isNaN() || price <= 0.0) return null
         return when {
-            frame.n > 0 -> session(frame, timeline, forming, price, priceTs, context, rails, now)
-            frame.pre.isNotEmpty() -> preMarket(frame, price, priceTs, context, rails, now)
+            frame.n > 0 -> session(frame, timeline, forming, price, priceTs, context, rails, now, history)
+            frame.pre.isNotEmpty() -> preMarket(frame, price, priceTs, context, rails, now, history)
             else -> null
         }
     }
@@ -124,7 +128,7 @@ object Analyst {
 
     private fun session(
         f: SessionFrame, tl: Timeline?, forming: Bar?, price: Double, priceTs: Long,
-        ctx: MarketContext?, rails: Risk.Rails?, now: Long
+        ctx: MarketContext?, rails: Risk.Rails?, now: Long, history: HistoryRead?
     ): Analysis {
         val i = f.n - 1
         val lv = f.levelsAt(i)
@@ -259,6 +263,7 @@ object Analyst {
         }
         if (room.isNotEmpty()) out.add(Finding(Lens.ROOM, roomTone, room.joinToString(" · "), roomShort))
 
+        out.add(backdrop(history))
         out.add(market(ctx))
 
         // Clock: whether the desk's own windows still allow a new entry.
@@ -333,7 +338,7 @@ object Analyst {
     // ---- before the open ----------------------------------------------------
 
     private fun preMarket(
-        f: SessionFrame, price: Double, priceTs: Long, ctx: MarketContext?, rails: Risk.Rails?, now: Long
+        f: SessionFrame, price: Double, priceTs: Long, ctx: MarketContext?, rails: Risk.Rails?, now: Long, history: HistoryRead?
     ): Analysis {
         val cfg = f.config
         val out = ArrayList<Finding>()
@@ -378,6 +383,7 @@ object Analyst {
             "PM volume ${Num.volume(pv)}"
         ))
 
+        out.add(backdrop(history))
         out.add(market(ctx))
         out.add(Finding(Lens.CLOCK, Tone.NOTE, "${Sessions.phase(now).label} · regular session opens 9:30 · levels still forming", "pre-market"))
         if (rails != null && rails.standAside) {
@@ -412,6 +418,16 @@ object Analyst {
     }
 
     // ---- shared pieces --------------------------------------------------------
+
+    /** The daily backdrop as one lens: a tailwind votes for, a headwind against, anything else is a note. */
+    private fun backdrop(h: HistoryRead?): Finding {
+        if (h == null) return Finding(Lens.BACKDROP, Tone.NOTE, "No daily history yet — the 30-session backdrop needs daily bars", "no backdrop")
+        return when (h.backdrop) {
+            Backdrop.TAILWIND -> Finding(Lens.BACKDROP, Tone.FOR, "Tailwind over ${h.sessions} sessions — ${h.summary}", "daily tailwind")
+            Backdrop.HEADWIND -> Finding(Lens.BACKDROP, Tone.AGAINST, "Headwind over ${h.sessions} sessions — ${h.summary}", "daily headwind")
+            Backdrop.NEUTRAL, Backdrop.NO_READ -> Finding(Lens.BACKDROP, Tone.NOTE, "Neutral backdrop over ${h.sessions} sessions — ${h.summary}", "neutral backdrop")
+        }
+    }
 
     private fun market(ctx: MarketContext?): Finding {
         val regime = ctx?.regime ?: Regime.UNKNOWN

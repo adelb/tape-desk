@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.tape.desk.core.Fmt
 import com.tape.desk.data.remote.Headline
 import com.tape.desk.engine.Analysis
+import com.tape.desk.engine.Backdrop
 import com.tape.desk.engine.Bias
 import com.tape.desk.engine.Finding
 import com.tape.desk.engine.LevelMark
@@ -40,6 +41,20 @@ fun biasTone(b: Bias): Color = when (b) {
     Bias.DEFENSIVE -> Carbon.error
     Bias.NEUTRAL -> Carbon.textSecondary
     Bias.NO_READ -> Carbon.textHelper
+}
+
+fun backdropStyle(b: Backdrop): TagStyle = when (b) {
+    Backdrop.TAILWIND -> TagStyle.GREEN
+    Backdrop.HEADWIND -> TagStyle.RED
+    Backdrop.NEUTRAL -> TagStyle.WARM
+    Backdrop.NO_READ -> TagStyle.GRAY
+}
+
+fun backdropTone(b: Backdrop): Color = when (b) {
+    Backdrop.TAILWIND -> Carbon.success
+    Backdrop.HEADWIND -> Carbon.error
+    Backdrop.NEUTRAL -> Carbon.textSecondary
+    Backdrop.NO_READ -> Carbon.textHelper
 }
 
 private val LABEL_WIDTH = 76.dp
@@ -101,12 +116,16 @@ fun AnalysisBlock(
 }
 
 @Composable
-private fun FindingRow(f: Finding) {
+private fun FindingRow(f: Finding) = FindingLine(f.lens.label, f.tone, f.text)
+
+/** One measured fact: its lens on the left, the text, and which way it leans on the right. Shared by every read the desk shows. */
+@Composable
+fun FindingLine(label: String, tone: Tone, text: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = Space.sm), verticalAlignment = Alignment.Top) {
-        Text(f.lens.label, style = TapeType.label01, color = Carbon.textHelper, modifier = Modifier.width(LABEL_WIDTH).padding(top = 1.dp))
-        Text(f.text, style = TapeType.bodyCompact01, color = Carbon.textSecondary, modifier = Modifier.weight(1f))
+        Text(label, style = TapeType.label01, color = Carbon.textHelper, modifier = Modifier.width(LABEL_WIDTH).padding(top = 1.dp))
+        Text(text, style = TapeType.bodyCompact01, color = Carbon.textSecondary, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(Space.sm))
-        val (word, color) = when (f.tone) {
+        val (word, color) = when (tone) {
             Tone.FOR -> "for" to Carbon.success
             Tone.AGAINST -> "against" to Carbon.error
             Tone.NOTE -> "note" to Carbon.textHelper

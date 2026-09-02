@@ -16,6 +16,12 @@ class BacktestRepository(
     private data class Key(val symbol: String, val hash: String)
     private val memo = ConcurrentHashMap<Key, BacktestResult>()
 
+    /** The memoized replay for this symbol and rule set, if one has run this hour; never runs it. */
+    fun cached(symbol: String, config: DeskConfig = settings.config.value): BacktestResult? {
+        val cached = memo[Key(symbol, settings.configHash(config))] ?: return null
+        return cached.takeIf { Sessions.nowTs() - it.computedAt < 3600L }
+    }
+
     suspend fun run(symbol: String, config: DeskConfig = settings.config.value, force: Boolean = false): Feed<BacktestResult?> {
         val key = Key(symbol, settings.configHash(config))
         if (!force) memo[key]?.let { cached ->

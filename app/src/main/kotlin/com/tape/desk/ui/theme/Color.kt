@@ -72,5 +72,14 @@ object Carbon {
     val stop = error
     val target = success
     val volume = Color(0x668D8D8D)
+    val volumeUp = Color(0x6642BE65)
+    val volumeDown = Color(0x66FA4D56)
+    val volumeAvg = Color(0xFFC6C6C6)
     val crosshair = Color(0xFFC6C6C6)
+
+    // History chart (Carbon data-vis, dark): the daily averages and the window's extremes
+    val sma20 = Color(0xFFFF7EB6)
+    val sma10 = Color(0xFF33B1FF)
+    val levelWindow = Color(0xFF33B1FF)
+    val daySeparator = Color(0xFF525252)
 }
